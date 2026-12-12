@@ -1,0 +1,38 @@
+{
+  "name": "cobalt-cli",
+  "version": "0.1.1",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build": "zig build -Doptimize=ReleaseFast && bun run package.ts",
+    "format": "zig fmt build.zig src && prettier --write package.json tsconfig.json package.ts release.ts 'src/*.{mjs,ts}'",
+    "fmt-check": "zig build fmt-check && prettier --check package.json tsconfig.json package.ts release.ts 'src/*.{mjs,ts}'",
+    "lint": "zig build lint && oxlint --deny-warnings package.ts release.ts src",
+    "typecheck": "zig build check && bun --bun tsc --noEmit",
+    "test": "zig build test && bun test src",
+    "check": "bun run build && bun run fmt-check && bun run lint && bun run typecheck && bun run test"
+  },
+  "dependencies": {
+    "@datastructures-js/priority-queue": "6.3.5",
+    "@imput/psl": "2.0.4",
+    "content-disposition-header": "0.6.0",
+    "hls-parser": "0.16.1",
+    "ipaddr.js": "2.3.0",
+    "isolated-vm": "6.1.2",
+    "mime": "4.1.0",
+    "nanoid": "5.1.7",
+    "set-cookie-parser": "2.7.2",
+    "undici": "6.24.1",
+    "url-pattern": "1.0.3",
+    "youtubei.js": "17.0.1",
+    "zod": "4.3.6"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "esbuild": "^0.27.3",
+    "oxlint": "^1.40.0",
+    "prettier": "^3.7.4",
+    "typescript": "^5.9.3"
+  }
+}
