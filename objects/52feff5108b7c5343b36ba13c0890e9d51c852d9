@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "module": "ESNext",
+    "target": "ES2023",
+    "moduleResolution": "Bundler",
+    "types": ["bun"],
+    "skipLibCheck": true,
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strictNullChecks": false,
+    "allowImportingTsExtensions": true
+  },
+  "include": ["package.ts", "src/**/*.ts", "src/**/*.mjs", "release.ts"]
+}

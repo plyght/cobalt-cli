@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cobalt-release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          version=$(jq -er '.version' package.json)
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          if [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]] && git cat-file -e "$BEFORE:package.json" 2>/dev/null; then
+            previous=$(git show "$BEFORE:package.json" | jq -er '.version')
+            if [[ "$version" == "$previous" ]]; then exit 0; fi
+            [[ $(printf '%s\n' "$previous" "$version" | sort -V | tail -1) == "$version" ]]
+          fi
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            [[ "$(git rev-list -n1 "refs/tags/v$version")" == "$GITHUB_SHA" ]]
+          fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.5
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.17.1
+          use-cache: false
+      - name: Install FFmpeg for integration tests
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-arm64.gz -o ffmpeg.gz
+          echo '8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa  ffmpeg.gz' | shasum -a 256 -c -
+          mkdir media-tools
+          gzip -dc ffmpeg.gz > media-tools/ffmpeg
+          chmod +x media-tools/ffmpeg
+          echo "$PWD/media-tools" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run check
+      - run: bun run release.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos-arm64
+          path: |
+            .work/release/cobalt-macos-arm64.tar.gz
+            .work/release/cobalt-macos-arm64.tar.gz.sha256
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 3
+          compression-level: 0
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: macos-arm64
+      - name: Publish tested build
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          asset=cobalt-macos-arm64.tar.gz
+          sha256sum -c "$asset.sha256"
+          refs="repos/$GH_REPO/git"
+          existing=$(gh api "$refs/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
+          if [[ -z "$existing" ]]; then
+            gh api --method POST "$refs/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null
+          else
+            [[ "$existing" == "$GITHUB_SHA" ]]
+            if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
+          fi
+          gh release create "$TAG" "$asset" "$asset.sha256" --verify-tag --target "$GITHUB_SHA" --title "Cobalt CLI $TAG" --generate-notes
